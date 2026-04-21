@@ -1,0 +1,21 @@
+{
+  "name": "taskflow-client",
+  "version": "0.3.0",
+  "description": "Client SDK Supabase pour TaskFlow — auth, CRUD, realtime, uploads",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test:rls": "node test-rls.js",
+    "watch:alice": "node alice-watch.js",
+    "actions:bob": "node bob-actions.js",
+    "integration": "node integration.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.0",
+    "dotenv": "^16.4.5",
+    "uploadthing": "^7.0.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
