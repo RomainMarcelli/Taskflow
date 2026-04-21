@@ -249,33 +249,100 @@ Toutes ces erreurs sont désormais capturées par le `try/catch` existant du han
 
 ## Phase 5 — Azure Functions : Logique métier
 
-- **Statut** : ⏳ Pas commencée
-- **Date de réalisation** : *à compléter*
+- **Statut** : 🔄 En cours (code écrit, déploiement en attente)
+- **Date de réalisation** : *en cours depuis 2026-04-21*
 - **Membre responsable** : Romain
+
+### Contrats des endpoints
+
+Les contrats des 3 fonctions ont été extraits de `taskflow-client/integration.js` (script de Phase 6 livré par Mahylan) et figés dans [`docs/PHASE_5_CONTRATS.md`](./docs/PHASE_5_CONTRATS.md). Résumé :
+
+| Fonction         | Méthode | Auth                  | Body / query                                                          | Retour clé                          |
+| ---------------- | ------- | --------------------- | --------------------------------------------------------------------- | ----------------------------------- |
+| `validate-task`  | POST    | Bearer (Supabase JWT) | `{ project_id, title, priority }`                                     | `{ valid, task }`                   |
+| `manage-members` | POST    | Bearer (Supabase JWT) | `{ action: 'add'|'remove'|'update', project_id, target_user_id, role }` | `{ ok, member }`                  |
+| `project-stats`  | GET     | À trancher            | `?project_id=...`                                                     | `{ total_tasks, completion_rate, by_status, overdue_count, active_members }` |
+
+Toutes les fonctions doivent être en syntaxe Azure Functions v4 et utiliser `service_role` pour bypass RLS quand nécessaire (ajout de membres, lecture stats agrégées).
+
+### Bloquants traités en pré-Phase 5
+
+Identifiés lors de l'audit du travail du binôme (Session 4 du `CLAUDE_CODE_LOG.md`) puis traités en Session 5 :
+
+1. **Conflit de merge non résolu dans `README.md`** — résolu par fusion intelligente des deux versions (HEAD + incoming binôme) en un README unifié couvrant les deux modules (`src/functions/` côté Romain, `taskflow-client/` côté Mahylan).
+2. **Entrées `Fixed` du `CHANGELOG.md` perdues** au merge — restaurées sous une nouvelle section `[0.4.0]` avec rubriques *Ajouté* + *Corrigé*.
+3. **Contrats Phase 5 dictés par `integration.js`** — figés dans `docs/PHASE_5_CONTRATS.md` pour avoir une source de vérité unique pendant l'écriture des fonctions.
 
 ### Choix techniques faits
 
-*à compléter*
+- **Pas de SDK `@supabase/supabase-js` côté Function** : on continue avec `fetch` natif (Node 20) + appels REST/PostgREST directs comme pour `notify-assigned`. Cohérent et léger.
+- **Vérification du JWT** : `GET /auth/v1/user` côté Supabase avec `apikey: SUPABASE_ANON_KEY` + `Authorization: Bearer <user_jwt>`, pour récupérer `user.id` sans dépendre du SDK. Nécessite `SUPABASE_ANON_KEY` dans les App Settings Azure (pas encore présente — à ajouter avant le déploiement).
+- **Service role** : utilisé pour toutes les écritures qui doivent bypass RLS (`tasks` insert dans `validate-task`, `project_members` write dans `manage-members`, lectures globales dans `project-stats`).
+- **Duplication volontaire de la vérif JWT** dans `validate-task` et `manage-members` : décision assumée pour éviter un nouveau module `src/utils/` pour 2 endpoints. Refactor à envisager en Phase 6 si un 3ᵉ endpoint apparaît.
+- **`project-stats` reste anonyme** (pas de JWT requis) conformément au contrat extrait de `integration.js`. Risque assumé : une personne connaissant un `project_id` (UUID v4 — 122 bits aléatoires) peut lire les stats agrégées d'un projet. Pas de données PII exposées (juste des compteurs). Acceptable dans un contexte pédagogique.
+- **Contrats respectés à la lettre** : les noms de champs en retour (`valid`, `task`, `ok`, `member`, `total_tasks`, `completion_rate`, `by_status`, `overdue_count`, `active_members`) sont identiques à ce que `taskflow-client/integration.js` consomme.
 
 ### URLs / identifiants des services déployés
 
-*à compléter*
+- Réutilisation de la Function App existante : `fn-taskflow-rm2026`.
+- Endpoints (après déploiement) :
+  - `https://fn-taskflow-rm2026.azurewebsites.net/api/validate-task`
+  - `https://fn-taskflow-rm2026.azurewebsites.net/api/manage-members`
+  - `https://fn-taskflow-rm2026.azurewebsites.net/api/project-stats`
 
 ### Ce qui a marché
 
-*à compléter*
+- **Les 3 fonctions écrites en syntaxe Azure Functions v4**, cohérentes avec `notify-assigned` (CommonJS, `fetch` natif, pattern `res.ok` + `throw`, `try/catch` global avec `context.error` + 500).
+- Aucune nouvelle dépendance npm (`@azure/functions` déjà installé, tout le reste est natif Node 20).
+- `validate-task` : pipeline complet auth → validation → vérif membre → insert.
+- `manage-members` : 3 actions couvertes, garde-fou "dernier owner" implémenté pour `remove`.
+- `project-stats` : 2 requêtes PostgREST en parallèle via `Promise.all`, initialisation défensive des 4 statuts à 0.
 
 ### Ce qui a bloqué et comment ça a été résolu
 
-*à compléter*
+*à compléter pendant la phase de test / déploiement*
 
 ### Commandes ou code clés
 
-*à compléter*
+**Tests locaux (après `func start`) :**
+
+```bash
+# validate-task — remplacer <JWT> par un token obtenu via signIn Alice
+curl -X POST http://localhost:7071/api/validate-task \
+  -H "Authorization: Bearer <JWT>" \
+  -H "Content-Type: application/json" \
+  -d '{"project_id":"<uuid-projet>","title":"Test validate","priority":"medium"}'
+
+# manage-members — ajouter Bob au projet d'Alice
+curl -X POST http://localhost:7071/api/manage-members \
+  -H "Authorization: Bearer <JWT-alice>" \
+  -H "Content-Type: application/json" \
+  -d '{"action":"add","project_id":"<uuid>","target_user_id":"<uuid-bob>","role":"member"}'
+
+# project-stats — anonyme
+curl "http://localhost:7071/api/project-stats?project_id=<uuid>"
+```
+
+**Ajout de `SUPABASE_ANON_KEY` sur Azure (avant déploiement) :**
+
+```bash
+az functionapp config appsettings set \
+  --name fn-taskflow-rm2026 \
+  --resource-group rg-taskflow \
+  --settings SUPABASE_ANON_KEY="..."
+```
+
+### Étapes de clôture
+
+- [ ] Ajouter `SUPABASE_ANON_KEY` dans les App Settings de la Function App.
+- [ ] Redéployer : `func azure functionapp publish fn-taskflow-rm2026`.
+- [ ] Tests `curl` individuels des 3 endpoints en prod (voir commandes ci-dessus).
+- [ ] Test E2E : `node taskflow-client/integration.js` avec `AZURE_FUNCTIONS_BASE_URL=https://fn-taskflow-rm2026.azurewebsites.net/api`.
+- [ ] Vérifier les logs Application Insights après exécution d'`integration.js`.
 
 ### Captures d'écran
 
-*à compléter*
+*à compléter — déposer dans `docs/screenshots/phase-5-*.png` (les 4 fonctions visibles dans le portail Azure, sortie de `integration.js` en local et en prod, logs App Insights)*
 
 ---
 

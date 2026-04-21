@@ -188,3 +188,284 @@ Marquer la Phase 4 comme ✅ Terminée dans `JOURNAL.md`. Documenter le test bou
 ### Rapport final
 
 Phase 4 officiellement clôturée et documentée. JOURNAL synchronisé avec la réalité du déploiement (incluant les 2 blocages CLI/auth résolus). 4 emplacements de captures d'écran réservés pour les preuves visuelles du test E2E.
+
+---
+
+## 2026-04-21 — Session 4 : Audit du travail du binôme (Phases 1, 2, 3)
+
+### Demande reçue
+
+Audit complet et structuré du code livré par le binôme dans `taskflow-client/` (Phases 1, 2, 3 du TP). Vérifier : structure du code, bugs/incohérences, cohérence avec le schéma SQL, compatibilité avec mes Azure Functions (Phase 4), config & dépendances, état du JOURNAL côté binôme. Aucune modification — audit en lecture seule.
+
+### État du repo
+
+**Présent :**
+- `taskflow-client/` créé à la racine (cohérent avec ce qui était attendu).
+- 14 fichiers JS (5 modules + 6 scripts utilitaires/tests + `integration.js`) + 5 fichiers SQL + `package.json` + `.env.example` + `package-lock.json`.
+- Nouveau dossier `img/` à la racine du projet (origine inconnue, probablement assets pour le rendu — non auditė).
+
+**Modifications côté racine apparemment dues au merge :**
+- 🔴 **Conflit de merge non résolu dans `README.md`** (ligne 27 : `<<<<<<< HEAD` visible dans le bloc "Architecture"). À résoudre avant tout commit.
+- `CHANGELOG.md` réécrit : remplace le format Keep a Changelog par un format simple "version — date — changements". Versions `0.1.0`/`0.2.0`/`0.3.0` ajoutées par le binôme pour ses 3 phases. Les `Fixed` notés en Session 2 ont été perdus dans la réécriture.
+
+### Résumé fichier par fichier
+
+#### Modules SDK (correspondance PDF pages 6-11)
+
+| Fichier                      | Statut | Notes |
+|------------------------------|--------|-------|
+| `taskflow-client/client.js`  | ✅ OK  | Triple export propre : `supabase` (anon), `supabaseAdmin` (service role nullable si clé absente), `createUserClient()` (utile pour multi-comptes en parallèle). Validation des env vars au boot. |
+| `taskflow-client/auth.js`    | ⚠️ À revoir | `signUp` insère manuellement dans `profiles` après le `signUp` Supabase. Workaround du code 23505 (duplicate). Préférable : un trigger SQL `on auth.users insert` côté DB. Fonctionne, mais expose un risque de race condition. |
+| `taskflow-client/tasks.js`   | ✅ OK  | 7 fonctions exportées : `getProjectTasks` (avec filtres + jointures profiles/comments count), `createTask`, `updateTaskStatus` (avec validation côté client), `assignTask`, `addComment`, `deleteTask`, `getTask`. Constante `VALID_STATUSES` bien placée. |
+| `taskflow-client/realtime.js`| ⚠️ À revoir | `subscribeToProject` couvre tasks+comments+presence. **Problème admis dans le commentaire** : le filtre Realtime sur `comments` n'a pas de `project_id` (le schéma ne propage pas la FK), donc tous les commentaires de tous les projets remontent à tous les abonnés. Le binôme renvoie le filtrage à l'app cliente — fragile pour la Phase 6. |
+| `taskflow-client/upload.js`  | ✅ OK  | Double usage propre : `uploadRouter` (FileRouter Uploadthing pour une éventuelle UI) + `uploadFile()`/`deleteFile()` (helpers Node pour scripts). Lazy-init de `UTApi` correct. |
+
+#### Scripts utilitaires & tests
+
+| Fichier                              | Statut | Notes |
+|--------------------------------------|--------|-------|
+| `taskflow-client/setup-users.js`     | ✅ OK  | Crée alice/bob via admin API (idempotent via `listUsers`). |
+| `taskflow-client/seed-members.js`    | ✅ OK  | Upsert profiles + project_members + 2 tâches conditionnelles. |
+| `taskflow-client/test-rls.js`        | ✅ OK  | 4 tests (anon → 0 row ; Alice voit ses tâches ; Alice ne peut pas modifier celle de Bob ; notifs isolées). Bien fait. |
+| `taskflow-client/alice-watch.js`     | ✅ OK  | Terminal observateur Realtime. SIGINT propre. |
+| `taskflow-client/bob-actions.js`     | ✅ OK  | Terminal acteur (createTask → in_progress → addComment → done). Le commentaire `Bob s'auto-assigne` est important : c'est ce qui contourne la policy `tasks_update`. |
+| `taskflow-client/inspect-db.js`      | ✅ OK  | Mini-rapport row count par table. |
+| `taskflow-client/debug-rls.js`       | 🟢 Mineur | Deux imports séparés depuis le même module (`supabase` et `supabaseAdmin`). Cosmétique. |
+| `taskflow-client/integration.js`     | 🔴 Bloquant pour Phase 5 | Script de Phase 6 qui appelle 3 Azure Functions **non encore écrites** : `validate-task`, `project-stats`, `manage-members`. C'est de l'anticipation côté binôme, mais ça veut dire que la Phase 5 (Romain) doit livrer exactement ces 3 endpoints avec ces noms et contrats. Voir détails dans Recommandations. |
+
+#### SQL
+
+| Fichier                          | Statut | Notes |
+|----------------------------------|--------|-------|
+| `sql/001_schema.sql`             | ✅ OK | 6 tables conformes au PDF, contraintes CHECK propres, trigger `updated_at` sur `tasks`. Tout idempotent (`IF NOT EXISTS`). |
+| `sql/002_rls.sql`                | ⚠️ À revoir | Anti-récursion bien pensée et documentée (members_read se limite à `user_id = auth.uid()`). Mais : (a) `tasks_update` permet à un assigné de tout modifier **y compris `assigned_to`** → un assigné peut se réassigner à un autre user, ce qui peut leak des emails via le webhook `notify-assigned`. (b) Pas de policy INSERT sur `notifications` (intentionnel : seul `service_role` insère via Functions — cohérent avec ma Phase 4). |
+| `sql/003_seed.sql`               | ✅ OK | Seed propre, lit les UUIDs depuis `auth.users`, ON CONFLICT partout. Suppose qu'alice/bob ont été créés à la main dans le dashboard Supabase ; `setup-users.js` automatise ça via l'admin API. |
+| `sql/004_realtime.sql`           | ✅ OK | Active `tasks`/`comments`/`notifications` dans la publication `supabase_realtime` + `REPLICA IDENTITY FULL`. Idempotent. |
+| `sql/000_all.sql`                | (non lu) | Vraisemblablement un agrégateur des 4 fichiers ci-dessus. |
+
+### Cohérence avec le schéma SQL
+
+| Vérification | Résultat |
+|--------------|----------|
+| Statuts `tasks.status` ∈ `{todo, in_progress, review, done}` | ✅ Code et schéma alignés (constante `VALID_STATUSES` dans `tasks.js`). |
+| Priorités `tasks.priority` ∈ `{low, medium, high, urgent}` | ✅ Aligné (default `medium` côté code et SQL). |
+| Rôles `project_members.role` ∈ `{owner, admin, member}` | ✅ Aligné. |
+| Champs utilisés en JS présents dans le schéma | ✅ `title, description, priority, assigned_to, due_date, file_url, file_name, created_by, project_id` — tous existent. |
+| Tables référencées en JS | ✅ `profiles, projects, project_members, tasks, comments, notifications` — toutes existent. |
+
+### Compatibilité avec Azure Functions (Phase 4)
+
+Ma fonction `notify-assigned` (rappel) :
+1. Lit `auth.users` via admin API → ✅ couvert par `service_role`, RLS bypass.
+2. Lit `profiles?id=eq.{uuid}&select=username,full_name` → ✅ colonnes existent.
+3. Insère dans `notifications` via REST PostgREST → ✅ colonnes attendues présentes (`user_id, type, title, body, metadata`). Champ `read` (default false) non renseigné = OK.
+4. Reçoit un webhook UPDATE sur `tasks` avec `record.assigned_to` → ✅ `REPLICA IDENTITY FULL` activé sur `tasks`, donc `old_record.assigned_to` sera bien présent (sans ça, le `if (newAssignee === oldAssignee)` aurait échoué car `oldAssignee` aurait été `null` en permanence).
+
+**Aucun conflit de schéma. La compat Phase 4 ↔ Phases 1-3 est totale.**
+
+### État du `JOURNAL.md` côté binôme
+
+🔴 **Le binôme n'a RIEN rempli dans `JOURNAL.md`** pour ses Phases 1, 2, 3. Toutes les sections affichent encore `*à compléter*`.
+
+Manquent :
+- **Phase 1** : URL projet Supabase, ID projet, choix techniques (gen_random_uuid vs uuid-ossp, etc.), commandes SQL clés, captures (dashboard Supabase, table editor avec les 6 tables, vue ERD).
+- **Phase 2** : choix d'architecture RLS (anti-récursion documentée dans le SQL mais pas dans le journal), méthode de test (`test-rls.js`), captures (panneau Auth users, panneau RLS policies, sortie de `test-rls.js`).
+- **Phase 3** : choix Uploadthing vs Supabase Storage, gestion du Realtime, captures (Realtime config, sortie alice-watch + bob-actions, dashboard Uploadthing).
+
+Le `CHANGELOG.md` reformaté donne un peu de matière mais reste très synthétique.
+
+### Problèmes identifiés
+
+| # | Gravité | Problème | Localisation |
+|---|---------|----------|--------------|
+| 1 | 🔴 | Conflit de merge non résolu (`<<<<<<< HEAD`) | `README.md:27` |
+| 2 | 🔴 | `integration.js` référence 3 Azure Functions inexistantes (`validate-task`, `project-stats`, `manage-members`) — bloque la Phase 6 tant que Romain n'a pas livré la Phase 5 avec ces noms exacts | `taskflow-client/integration.js` |
+| 3 | 🔴 | `JOURNAL.md` Phases 1-3 entièrement vides (rendu pédagogique attendu par le prof) | `JOURNAL.md` |
+| 4 | 🟡 | `AZURE_FUNCTIONS_BASE_URL` du `.env.example` binôme = `fn-taskflow.azurewebsites.net` au lieu de `fn-taskflow-rm2026.azurewebsites.net` | `taskflow-client/.env.example:15` |
+| 5 | 🟡 | Policy `tasks_update` permet à l'assigné de réécrire `assigned_to` → risque de réassignment évasif déclenchant des emails non désirés via `notify-assigned` | `taskflow-client/sql/002_rls.sql:71-80` |
+| 6 | 🟡 | `auth.js signUp` : insertion manuelle dans `profiles` côté client = race possible. Préférable : trigger SQL `on auth.users insert` | `taskflow-client/auth.js:13-18` |
+| 7 | 🟡 | `realtime.js` : filtre Realtime sur `comments` ne peut pas inclure `project_id` (FK manquante) → tous les commentaires de tous les projets remontent. Filtrage côté client requis. | `taskflow-client/realtime.js:26-30` |
+| 8 | 🟡 | `CHANGELOG.md` racine réécrit : les entrées `Fixed` de la Session 2 (corrections `notify-assigned`) ont été perdues lors du merge | `CHANGELOG.md` |
+| 9 | 🟢 | `debug-rls.js` : deux imports séparés depuis `./client.js` (cosmétique) | `taskflow-client/debug-rls.js:3-4` |
+| 10 | 🟢 | Policy `members_read` ne montre que ses propres lignes → impossible de lister les membres d'un projet côté client (admis par le binôme, à régler via endpoint serveur en Phase 5) | `taskflow-client/sql/002_rls.sql:47-48` |
+
+### Recommandations
+
+**À faire avant la Phase 5 (Romain) :**
+- Résoudre le conflit `README.md` (problème 🔴 #1).
+- Lire `integration.js` en détail pour aligner les contrats de la Phase 5 — la Phase 5 doit produire **exactement** ces 3 endpoints :
+  - `POST /api/validate-task` — body `{ project_id, title, priority }`, retour `{ valid: bool, task: {...} }`. Doit insérer la tâche après validation.
+  - `POST /api/manage-members` — body `{ action, project_id, target_user_id, role }`, requiert un `Authorization: Bearer <token>` Supabase. Doit utiliser le `service_role` côté Function pour bypass RLS sur `members_insert`.
+  - `GET /api/project-stats?project_id=...` — retour `{ total_tasks, completion_rate, by_status, overdue_count, active_members }`. Pas d'auth dans le code d'intégration, donc anonyme — à challenger.
+- Restaurer les entrées `Fixed` du `CHANGELOG.md` (problème 🟡 #8) ou les fusionner dans une nouvelle section de version.
+
+**À demander au binôme :**
+- Remplir les sections Phases 1-3 du `JOURNAL.md` (problème 🔴 #3) — bloquant pour le rendu prof.
+- Corriger l'URL dans `taskflow-client/.env.example` (#4).
+- Décider du sort de la policy `tasks_update` (#5) : soit ajouter une `WITH CHECK` qui empêche de modifier `assigned_to`, soit expliquer dans le journal que c'est intentionnel.
+- (Optionnel) Migrer `signUp` vers un trigger SQL (#6).
+
+**À garder pour la Phase 6 :**
+- Le filtrage des comments par projet en Realtime (#7) — soit ajouter `project_id` dénormalisé sur `comments` via trigger, soit accepter le filtrage client.
+- La policy `members_read` (#10) — implique que **toute liste de membres dans l'UI doit passer par `manage-members`** ou un nouvel endpoint Function.
+
+### Rapport final
+
+Le binôme a livré un code globalement **propre, bien commenté en français, avec des scripts de test pratiques**. Le SQL est solide (idempotent, anti-récursion documentée), le SDK client couvre toutes les opérations attendues par le PDF. Trois bloquants pour la suite : le **conflit de merge** dans `README.md`, le `JOURNAL.md` **vide pour les Phases 1-3** (rendu prof), et le fait que `integration.js` **dicte le contrat de la Phase 5** en référençant 3 Azure Functions précises (`validate-task`, `project-stats`, `manage-members`). La compatibilité avec ma Phase 4 (`notify-assigned`) est confirmée à 100 % côté schéma et RLS — aucun conflit côté lectures/écritures.
+
+---
+
+## 2026-04-21 — Session 5 : Résolution des bloquants pré-Phase 5
+
+### Demande reçue
+
+Avant d'attaquer le code de la Phase 5, traiter 3 des bloquants identifiés en Session 4 :
+1. Résoudre le conflit de merge `README.md`.
+2. Restaurer les entrées `Fixed` perdues dans `CHANGELOG.md`.
+3. Figer les contrats des 3 endpoints Phase 5 (extraits depuis `taskflow-client/integration.js`) dans un document de référence.
+
+Mettre à jour `JOURNAL.md` (Phase 5 : statut + contrats) et logger dans `CLAUDE_CODE_LOG.md`. Ne pas toucher au code du binôme ni aux policies SQL.
+
+### Actions effectuées
+
+**Fichiers créés :**
+
+- `docs/PHASE_5_CONTRATS.md` — Document de référence figeant les 3 contrats. Pour chaque endpoint : extrait du code appelant dans `integration.js` (avec n° de lignes), méthode HTTP, headers, body/query, format de retour, comportement attendu (validation JWT, vérif RLS, opérations à effectuer), table des codes de retour. Inclut une note ⚠️ sécurité sur `project-stats` actuellement appelé sans Bearer token (à trancher avec Mahylan : laisser anonyme ou exiger un JWT et faire mettre à jour `integration.js`). Termine par une checklist d'implémentation.
+
+**Fichiers modifiés :**
+
+- `README.md` — **Réécriture complète pour résoudre le conflit de merge** :
+  - Suppression des marqueurs `<<<<<<< HEAD`, `=======`, `>>>>>>> ec2fb0f...`.
+  - Fusion intelligente des deux versions :
+    - **HEAD préservé** : sommaire, diagramme architecture (enrichi), structure (enrichie), prérequis, variables d'env, lancement local, déploiement Azure, fonctions exposées (table mise à jour avec les 4 endpoints).
+    - **Incoming intégré** : section "Binôme" (Mahylan + Romain), démarrage rapide côté `taskflow-client/`, scripts utilitaires, sécurité, nettoyage `az group delete`.
+  - Diagramme architecture mis à jour pour montrer les 4 fonctions (3 marquées `*` = à venir Phase 5) et le SDK client comme composant indépendant.
+  - Table "Stack technique" reformatée avec la colonne `Phase` au lieu de `Responsable` (l'info qui-fait-quoi est déplacée dans la nouvelle section `## Binôme`).
+  - Structure du projet enrichie pour lister tous les fichiers de `taskflow-client/` (modules SDK, scripts, SQL, package.json) en plus de `src/functions/`.
+  - Ajout d'une section "Démarrage rapide" en deux blocs (côté Functions / côté client).
+  - Ajout d'une section "Phases du TP" qui liste les 6 phases avec responsables.
+  - Tableau "Variables d'environnement" enrichi avec une colonne "Utilisé par" (client / Functions / scripts).
+  - Référence vers `docs/PHASE_5_CONTRATS.md` ajoutée dans la table des fonctions Azure.
+
+- `CHANGELOG.md` — Insertion d'une nouvelle section `[0.4.0] — Phase 4 : Notifications email (Azure Functions)` au-dessus de `[0.3.0]`. Sous-rubriques :
+  - **Ajouté** : `notify-assigned.js`, provisionnement Azure (RG + Storage + Function App), config App Settings, déploiement, Database Webhook, fichiers de doc (`README`, `JOURNAL`, `CHANGELOG`, `CLAUDE_CODE_LOG`, `.env.example`, `docs/`).
+  - **Corrigé** : les 4 entrées perdues lors du merge sont restaurées (vérif `userRes.ok`, vérif `profileRes.ok`, vérif `res.ok` dans `insertNotification`, safe destructuring du profil).
+  - Format respecté : "Ajouté"/"Corrigé" en français pour cohérence avec les sections binôme `[0.1.0]`/`[0.2.0]`/`[0.3.0]` qui utilisent du texte simple sans en-tête `### Added`/`### Fixed` à l'anglaise (compromis : on garde des sous-rubriques pour cette release car il y a des corrections à distinguer des ajouts).
+
+- `JOURNAL.md` — Section Phase 5 :
+  - Statut : `⏳ Pas commencée` → `🔄 En cours (contrats figés, code à écrire)`.
+  - Date : `*à compléter*` → `*en cours depuis 2026-04-21*`.
+  - Nouvelle sous-section **"Contrats des endpoints"** avec un tableau récapitulatif des 3 fonctions (méthode, auth, body, retour) + lien vers `docs/PHASE_5_CONTRATS.md`.
+  - Nouvelle sous-section **"Bloquants traités en pré-Phase 5"** listant les 3 problèmes Session 4 et leur résolution Session 5.
+  - Nouvelle sous-section **"Choix techniques faits"** pré-remplie : pas de SDK Supabase, vérif JWT via REST, service role pour bypass RLS.
+  - Sous-section **"URLs / identifiants"** pré-remplie avec les 3 endpoints attendus.
+
+- `CLAUDE_CODE_LOG.md` — Cette section.
+
+### Problèmes identifiés
+
+*(aucun nouveau problème — session de résolution + alignement de docs)*
+
+Note : le `CHANGELOG.md` du binôme utilise un format minimaliste (pas de sous-en-têtes Added/Changed/Fixed). J'ai introduit des sous-rubriques **Ajouté** / **Corrigé** uniquement pour la version `[0.4.0]` car il fallait distinguer les ajouts des corrections. Si Mahylan veut harmoniser, il pourra reformatter — mais la perte d'info était plus grave que la légère incohérence stylistique.
+
+### Recommandations
+
+**Avant d'écrire le code Phase 5 :**
+- **Trancher avec Mahylan** la question de l'auth sur `project-stats` (cf. note ⚠️ dans `docs/PHASE_5_CONTRATS.md` §3) : si on choisit l'option B (Bearer requis), il devra mettre à jour `integration.js` pour ajouter un header `Authorization`.
+- Confirmer aussi que les noms de réponse côté `validate-task` (`{ valid, task }`) et `project-stats` (`{ total_tasks, completion_rate, by_status, overdue_count, active_members }`) sont définitifs — c'est ce qu'`integration.js` consomme.
+
+**Pendant l'implémentation Phase 5 :**
+- Créer un module `src/utils/auth.js` partagé pour la vérification JWT (sera appelé par `validate-task` et `manage-members`) — évite la duplication et facilite l'ajout du secret webhook plus tard.
+- Garder le même pattern d'erreur que `notify-assigned` (vérification `res.ok` + throw avec status + extrait body).
+
+**À demander au binôme dès maintenant (rappels Session 4) :**
+- Remplir les sections Phases 1-3 de `JOURNAL.md` (livrable prof).
+- Corriger l'URL Azure dans `taskflow-client/.env.example:15`.
+
+### Rapport final
+
+3 bloquants pré-Phase 5 résolus : `README.md` fusionné en un document unifié et cohérent, `CHANGELOG.md` enrichi d'une section `[0.4.0]` qui restaure les corrections perdues, et contrats des 3 endpoints Phase 5 figés dans `docs/PHASE_5_CONTRATS.md` (source de vérité unique extraite de `integration.js`). `JOURNAL.md` Phase 5 en mode "En cours, contrats figés". Repo prêt pour démarrer le code de la Phase 5.
+
+---
+
+## 2026-04-21 — Session 6 : Implémentation Phase 5 — 3 fonctions Azure
+
+### Demande reçue
+
+Implémenter les 3 fonctions Azure de la Phase 5 en respectant **strictement** les contrats de `docs/PHASE_5_CONTRATS.md` (figés à partir de `taskflow-client/integration.js`) : `validate-task`, `manage-members`, `project-stats`. Décisions explicites de Romain : `project-stats` reste **anonyme** (choix assumé), **pas de module `src/utils/auth.js`** (duplication volontaire de la vérif JWT dans les 2 endpoints authentifiés). Pas de déploiement dans cette session — Romain le fera après validation.
+
+### Actions effectuées
+
+**Fichiers créés :**
+
+- `src/functions/validate-task.js` — Handler POST, `authLevel: 'anonymous'` (l'auth est gérée manuellement via JWT Supabase). Pipeline :
+  1. Extraction du Bearer depuis `request.headers.get('authorization')` (case-insensitive via `toLowerCase()`).
+  2. `getUserFromToken(token)` → `GET ${SUPABASE_URL}/auth/v1/user` avec `apikey: SUPABASE_ANON_KEY` + `Authorization: Bearer <token>`. Si `!res.ok` → retourne `null` → 401.
+  3. `validatePayload(body)` : `title` string 3-200 chars, `priority` ∈ `{low,medium,high,urgent}`, `project_id` non vide, `due_date` (si présent) date ISO valide et future. Accumule les erreurs → 400 avec `{ valid: false, errors: [...] }`.
+  4. `isProjectMember(user.id, project_id)` : `GET .../project_members?...&select=user_id` avec `service_role`. Si 0 lignes → 403.
+  5. Insert via `service_role` sur `tasks` avec `Prefer: return=representation`. Retour 201 avec `{ valid: true, task: <inserted[0]> }`.
+  - Champs optionnels acceptés : `description` (string), `due_date` (ISO). Passés seulement s'ils sont fournis.
+
+- `src/functions/manage-members.js` — Handler POST. Pipeline :
+  1. Bearer + `getUserFromToken` (identique à `validate-task` — duplication assumée).
+  2. Validation du body : `action` ∈ `{add, remove, update}`, `project_id` + `target_user_id` requis, `role` validé seulement pour `add`/`update`.
+  3. `getMemberRole(caller.id, project_id)` → si `null` ou pas dans `{owner, admin}` → 403.
+  4. **Action `add`** : POST `project_members` avec `Prefer: return=representation`. Status 409 de PostgREST (conflit PK) intercepté et renvoyé tel quel.
+  5. **Action `remove`** : si la cible est `owner`, `countOwners(project_id)` — si `<= 1` → 403 "Cannot remove the last owner". Sinon DELETE avec `Prefer: return=representation`.
+  6. **Action `update`** : PATCH avec `{ role }` sur la ligne `(project_id, target_user_id)`.
+  - Retour uniforme : `{ ok: true, member: <row> }` en 200.
+
+- `src/functions/project-stats.js` — Handler GET, anonyme comme spécifié. Pipeline :
+  1. `new URL(request.url).searchParams.get('project_id')` → 400 si absent.
+  2. `Promise.all` de 2 requêtes parallèles : `tasks?project_id=eq.X&select=status,due_date` et `project_members?project_id=eq.X&select=user_id`.
+  3. Calculs JS :
+     - `by_status` initialisé avec les 4 statuts à 0 via `reduce`, incrémenté par itération sur `tasks`.
+     - `completion_rate` : `total_tasks === 0 ? 0 : Math.round((by_status.done / total_tasks) * 100)`.
+     - `overdue_count` : filtrage sur `t.due_date < today && t.status !== 'done'` (comparaison string ISO YYYY-MM-DD — suffit car `due_date` est de type `DATE` côté schéma).
+  4. Retour 200 avec l'objet complet attendu par `integration.js` (noms de champs identiques au contrat).
+
+**Fichiers modifiés :**
+
+- `CHANGELOG.md` — Nouvelle section `[0.5.0] — Phase 5 : Logique métier serverless` insérée au-dessus de `[0.4.0]`, avec *Ajouté* listant les 3 fonctions + leurs contrats courts + mention du pattern de robustesse commun hérité de `notify-assigned`.
+
+- `JOURNAL.md` — Phase 5 :
+  - Statut : `🔄 En cours (contrats figés, code à écrire)` → `🔄 En cours (code écrit, déploiement en attente)`.
+  - Sous-section **"Choix techniques faits"** enrichie : 6 bullets (pas de SDK Supabase, vérif JWT via REST `/auth/v1/user`, service role pour bypass RLS, **duplication JWT assumée**, **`project-stats` anonyme assumée avec motivation du risque négligeable**, respect à la lettre des noms de champs des contrats).
+  - Sous-section **"Ce qui a marché"** remplie : syntaxe v4, cohérence avec `notify-assigned`, pas de nouvelle dépendance, pipelines complets pour les 3 fonctions.
+  - Sous-section **"Commandes ou code clés"** remplie : 3 commandes `curl` de test local + commande `az` pour ajouter `SUPABASE_ANON_KEY` aux App Settings.
+  - Sous-section **"Étapes de clôture"** : 5 cases à cocher (ajout `SUPABASE_ANON_KEY` sur Azure, redéploiement, tests curl prod, E2E via `integration.js`, logs App Insights).
+
+- `CLAUDE_CODE_LOG.md` — Cette section.
+
+**Fichiers non touchés :** `src/functions/notify-assigned.js`, tout `taskflow-client/`, toutes les policies SQL.
+
+### Problèmes identifiés
+
+*(aucun nouveau — session d'implémentation conforme aux contrats)*
+
+Points d'attention notés pour le déploiement :
+
+1. 🟡 **`SUPABASE_ANON_KEY` manquante sur Azure** — présente en local (`local.settings.json`) mais pas encore dans les App Settings de la Function App. Utilisée uniquement par le endpoint `/auth/v1/user`. Romain doit l'ajouter avant `func azure functionapp publish` sinon `validate-task` et `manage-members` renverront 401 en permanence en prod.
+2. 🟡 **`project-stats` : `today` calculé en UTC** — `new Date().toISOString().slice(0, 10)` renvoie la date UTC du moment de l'exécution. Sur la frange horaire 22h-minuit heure française, un `due_date` d'aujourd'hui peut être interprété comme "pas encore" (UTC) ou "déjà passé" (local). Acceptable pour le TP, à noter si le comportement doit être strict.
+3. 🟢 **Duplication de la vérif JWT** (`getUserFromToken`) entre `validate-task.js` et `manage-members.js` — décision assumée par Romain, refactor à envisager en Phase 6 si un 3ᵉ endpoint auth apparaît.
+
+### Recommandations
+
+**Avant déploiement :**
+- Ajouter `SUPABASE_ANON_KEY` sur Azure (commande dans `JOURNAL.md` Phase 5 → "Commandes ou code clés").
+- Tester en local avec `func start` puis enchaîner les 3 `curl` de test (commandes dans `JOURNAL.md`) pour valider que chaque fonction renvoie bien les codes attendus (201/200/200).
+- Pour `integration.js` en local : exporter `AZURE_FUNCTIONS_BASE_URL=http://localhost:7071/api` puis `node taskflow-client/integration.js`.
+
+**Après déploiement :**
+- Tester `integration.js` en prod avec `AZURE_FUNCTIONS_BASE_URL=https://fn-taskflow-rm2026.azurewebsites.net/api`.
+- Si tout passe, marquer la Phase 5 ✅ Terminée et passer à la Phase 6 (intégration finale).
+- Si `integration.js` remonte des erreurs sur des noms de champs (`valid`, `task`, `ok`, `member`, etc.), revérifier `docs/PHASE_5_CONTRATS.md` — le contrat extrait de `integration.js` est la référence.
+
+**Pour plus tard (Phase 6) :**
+- Extraire la vérif JWT dans `src/utils/auth.js` si un 3ᵉ endpoint authentifié apparaît.
+- Ajouter un secret partagé sur `notify-assigned` (header custom côté webhook Supabase).
+- Décider du sort de la policy `tasks_update` qui autorise la modif de `assigned_to` par l'assigné (cf. Session 4 #5).
+
+### Rapport final
+
+3 fonctions Azure Functions v4 créées en `src/functions/` : `validate-task.js` (144 lignes), `manage-members.js` (165 lignes), `project-stats.js` (69 lignes). Contrats de `docs/PHASE_5_CONTRATS.md` respectés à la lettre (noms de champs, codes de retour, shape des réponses). Pattern de robustesse homogène avec `notify-assigned` (vérif `res.ok` + `throw` + `try/catch` global). Aucune dépendance ajoutée. Documentation synchronisée (`CHANGELOG`, `JOURNAL`, `CLAUDE_CODE_LOG`). Prêt pour tests locaux puis déploiement Azure après ajout de `SUPABASE_ANON_KEY` dans les App Settings.

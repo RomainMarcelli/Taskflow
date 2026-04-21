@@ -9,14 +9,18 @@ TaskFlow permet à des équipes de créer des projets, d'assigner des tâches, d
 ## Sommaire
 
 - [Architecture](#architecture)
+- [Binôme](#binôme)
 - [Stack technique](#stack-technique)
 - [Structure du projet](#structure-du-projet)
 - [Prérequis](#prérequis)
-- [Installation locale](#installation-locale)
+- [Démarrage rapide](#démarrage-rapide)
 - [Variables d'environnement](#variables-denvironnement)
 - [Lancer les fonctions en local](#lancer-les-fonctions-en-local)
 - [Déploiement sur Azure](#déploiement-sur-azure)
 - [Fonctions Azure exposées](#fonctions-azure-exposées)
+- [Phases du TP](#phases-du-tp)
+- [Sécurité](#sécurité)
+- [Nettoyage](#nettoyage)
 - [Licence](#licence)
 
 ---
@@ -24,30 +28,34 @@ TaskFlow permet à des équipes de créer des projets, d'assigner des tâches, d
 ## Architecture
 
 ```
-<<<<<<< HEAD
-┌────────────────────┐         ┌──────────────────────────┐
-│   Frontend (web)   │ ──────▶ │   Supabase               │
-│   (à venir)        │         │   - PostgreSQL + RLS     │
-└─────────┬──────────┘         │   - Auth                 │
-          │                    │   - Realtime             │
-          │                    │   - Storage              │
-          │                    └─────────────┬────────────┘
-          │                                  │
-          │                                  │ Webhooks
-          │                                  ▼
-          │                    ┌──────────────────────────┐
-          │                    │   Azure Functions v4     │
-          │                    │   (Node.js 20, Linux)    │
-          │                    │                          │
-          │                    │   - notify-assigned      │
-          │                    │   - (à venir...)         │
-          │                    └─────┬────────────┬───────┘
-          │                          │            │
-          │                          ▼            ▼
-          │                    ┌──────────┐ ┌──────────────┐
-          └───────────────────▶│  Resend  │ │ Uploadthing  │
-                               │  Emails  │ │   Fichiers   │
-                               └──────────┘ └──────────────┘
+┌─────────────────────┐         ┌──────────────────────────┐
+│  taskflow-client/   │ ──────▶ │   Supabase               │
+│  SDK Node (ESM)     │   SDK   │   - PostgreSQL + RLS     │
+│  auth · CRUD · RT   │         │   - Auth                 │
+└─────────┬───────────┘         │   - Realtime             │
+          │                     │   - Storage              │
+          │                     └─────────────┬────────────┘
+          │                                   │
+          │                                   │ Database webhooks
+          │                                   ▼
+          │                     ┌──────────────────────────┐
+          │      HTTP REST      │   src/functions/         │
+          ├────────────────────▶│   Azure Functions v4     │
+          │                     │   (Node.js 20, Linux)    │
+          │                     │                          │
+          │                     │   - notify-assigned      │
+          │                     │   - validate-task   *    │
+          │                     │   - project-stats   *    │
+          │                     │   - manage-members  *    │
+          │                     └─────┬────────────┬───────┘
+          │                           │            │
+          │                           ▼            ▼
+          │                     ┌──────────┐ ┌──────────────┐
+          └────────────────────▶│  Resend  │ │ Uploadthing  │
+                                │  Emails  │ │   Fichiers   │
+                                └──────────┘ └──────────────┘
+
+                                 * = à venir en Phase 5
 ```
 
 Flux principal d'une notification :
@@ -58,17 +66,27 @@ Flux principal d'une notification :
 
 ---
 
+## Binôme
+
+| Rôle                                       | Responsable |
+| ------------------------------------------ | ----------- |
+| Supabase, schéma SQL, RLS & SDK client     | Mahylan     |
+| Azure Functions, Resend & infra Azure      | Romain      |
+| Phase 6 (intégration end-to-end)           | À deux      |
+
+---
+
 ## Stack technique
 
-| Couche            | Techno                                  | Responsable |
-| ----------------- | --------------------------------------- | ----------- |
-| Base de données   | Supabase PostgreSQL + RLS               | Binôme      |
-| Authentification  | Supabase Auth                           | Binôme      |
-| Temps réel        | Supabase Realtime                       | Binôme      |
-| Stockage fichiers | Uploadthing                             | Binôme      |
-| API métier        | Azure Functions v4 (Node.js 20, Linux)  | Romain      |
-| Emails            | Resend                                  | Romain      |
-| Hébergement Azure | Resource Group `rg-taskflow` (Sweden C) | Romain      |
+| Couche            | Techno                                  | Phase   |
+| ----------------- | --------------------------------------- | ------- |
+| Base de données   | Supabase PostgreSQL + RLS               | 1       |
+| Authentification  | Supabase Auth                           | 2       |
+| Temps réel        | Supabase Realtime                       | 3       |
+| Stockage fichiers | Uploadthing                             | 3       |
+| API métier        | Azure Functions v4 (Node.js 20, Linux)  | 4 & 5   |
+| Emails            | Resend                                  | 4       |
+| Hébergement Azure | Resource Group `rg-taskflow` (Sweden C) | 4       |
 
 ---
 
@@ -77,20 +95,42 @@ Flux principal d'une notification :
 ```
 taskflow/
 ├── src/
-│   └── functions/
-│       └── notify-assigned.js     # Email à l'assignation d'une tâche
+│   └── functions/                # Azure Functions (Romain — Phases 4 & 5)
+│       └── notify-assigned.js
+├── taskflow-client/              # SDK Supabase Node ESM (Mahylan — Phases 1-3)
+│   ├── client.js                 # createClient anon + admin
+│   ├── auth.js                   # signUp / signIn / signOut
+│   ├── tasks.js                  # CRUD tâches + commentaires
+│   ├── realtime.js               # subscribeToProject (tasks + comments + presence)
+│   ├── upload.js                 # Uploadthing FileRouter + helpers
+│   ├── integration.js            # Script Phase 6 (E2E)
+│   ├── test-rls.js               # Tests RLS (Phase 2)
+│   ├── alice-watch.js            # Terminal observateur Realtime
+│   ├── bob-actions.js            # Terminal acteur (Phase 3)
+│   ├── setup-users.js            # Crée alice/bob via admin API
+│   ├── seed-members.js           # Complète project_members + tâches
+│   ├── inspect-db.js             # Compte les rows par table
+│   ├── debug-rls.js              # Inspecte ce qu'Alice voit
+│   ├── sql/                      # Schéma + RLS + seed + realtime
+│   │   ├── 001_schema.sql
+│   │   ├── 002_rls.sql
+│   │   ├── 003_seed.sql
+│   │   ├── 004_realtime.sql
+│   │   └── 000_all.sql
+│   └── package.json              # ESM, dépendances Supabase + Uploadthing
 ├── docs/
-│   └── screenshots/               # Captures pour le JOURNAL
-├── host.json                      # Config runtime Azure Functions
-├── local.settings.json            # Variables locales (NON commité)
-├── .env.example                   # Template des variables d'env
-├── .funcignore                    # Exclusions au déploiement
+│   ├── screenshots/              # Captures pour le JOURNAL
+│   └── PHASE_5_CONTRATS.md       # Contrats des endpoints Phase 5
+├── host.json                     # Config runtime Azure Functions
+├── local.settings.json           # Variables locales Functions (NON commité)
+├── .env.example                  # Template des variables d'env
+├── .funcignore                   # Exclusions au déploiement Azure
 ├── .gitignore
-├── package.json
-├── README.md                      # Ce fichier
-├── JOURNAL.md                     # Journal de bord du TP
-├── CHANGELOG.md                   # Historique des modifications
-└── CLAUDE_CODE_LOG.md             # Journal des interventions Claude Code (audits, corrections, recommandations)
+├── package.json                  # Dépendances Azure Functions
+├── README.md                     # Ce fichier
+├── JOURNAL.md                    # Journal de bord du TP (6 phases + bonus)
+├── CHANGELOG.md                  # Historique des modifications
+└── CLAUDE_CODE_LOG.md            # Journal des interventions Claude Code
 ```
 
 ---
@@ -103,25 +143,60 @@ taskflow/
 - Un compte **Azure** (Azure for Students suffit)
 - Un projet **Supabase** actif
 - Un compte **Resend** avec une clé API
-- (Optionnel) Un compte **Uploadthing**
+- Un compte **Uploadthing** (gratuit jusqu'à 2 Go)
 
 ---
 
-## Installation locale
+## Démarrage rapide
+
+Le projet contient deux modules JavaScript indépendants : les Azure Functions (`src/functions/`) et le SDK client Supabase (`taskflow-client/`). Les deux ont leur propre `package.json` et leur propre `.env`.
+
+### Côté Azure Functions (Romain — Phases 4 & 5)
 
 ```bash
-# 1. Cloner le dépôt
 git clone <url-du-repo>
 cd taskflow
 
-# 2. Installer les dépendances
+# Installation
 npm install
 
-# 3. Copier le template des variables d'environnement
-cp .env.example .env
-# Puis éditer .env avec les vraies valeurs
+# Configuration locale
+cp .env.example .env                    # renseigner les valeurs réelles
+# Compléter aussi local.settings.json (cf. section Variables d'environnement)
 
-# 4. Compléter local.settings.json (cf. section ci-dessous)
+# Lancer les fonctions en local
+npm start                               # équivalent à `func start`
+```
+
+### Côté client Supabase (Mahylan — Phases 1-3)
+
+```bash
+cd taskflow-client
+npm install
+
+# Renseigner les clés (à la racine ET dans taskflow-client/)
+cp .env.example .env
+
+# 1. Créer les utilisateurs alice & bob via l'admin API (idempotent)
+node setup-users.js
+
+# 2. Exécuter les SQL dans l'éditeur Supabase, dans l'ordre :
+#    sql/001_schema.sql    — 6 tables + trigger updated_at
+#    sql/002_rls.sql       — policies RLS sans récursion
+#    sql/003_seed.sql      — profiles, projet "Refonte API", tâches
+#    sql/004_realtime.sql  — ajoute tasks/comments/notifications à la
+#                            publication supabase_realtime + REPLICA IDENTITY FULL
+# (ou le fichier consolidé sql/000_all.sql)
+
+# 3. Compléter project_members si le seed a été exécuté hors-tx
+node seed-members.js
+
+# 4. Tests
+node test-rls.js                          # phase 2
+export PROJECT_ID=<id-du-projet>
+node alice-watch.js $PROJECT_ID           # terminal 1 (phase 3)
+node bob-actions.js  $PROJECT_ID          # terminal 2
+node integration.js                       # phase 6 — pipeline complet (avec Azure)
 ```
 
 ---
@@ -135,16 +210,19 @@ Le runtime Azure Functions lit ses variables depuis :
 
 ### Variables requises
 
-| Nom                    | Description                                    |
-| ---------------------- | ---------------------------------------------- |
-| `SUPABASE_URL`         | URL du projet Supabase                         |
-| `SUPABASE_ANON_KEY`    | Clé anonyme publique                           |
-| `SUPABASE_SERVICE_KEY` | Clé `service_role` (secret, jamais côté front) |
-| `RESEND_API_KEY`       | Clé API Resend                                 |
-| `UPLOADTHING_SECRET`   | Secret Uploadthing (si utilisé côté Function)  |
-| `UPLOADTHING_APP_ID`   | App ID Uploadthing                             |
+| Nom                    | Description                                    | Utilisé par |
+| ---------------------- | ---------------------------------------------- | ----------- |
+| `SUPABASE_URL`         | URL du projet Supabase                         | client + Functions |
+| `SUPABASE_ANON_KEY`    | Clé anonyme publique                           | client      |
+| `SUPABASE_SERVICE_KEY` | Clé `service_role` (secret, jamais côté front) | Functions   |
+| `RESEND_API_KEY`       | Clé API Resend                                 | Functions   |
+| `UPLOADTHING_SECRET`   | Secret Uploadthing                             | client (uploads serveur) |
+| `UPLOADTHING_APP_ID`   | App ID Uploadthing                             | client      |
+| `ALICE_EMAIL` / `ALICE_PASSWORD` | Compte de test Alice                 | scripts client |
+| `BOB_EMAIL` / `BOB_PASSWORD`     | Compte de test Bob                   | scripts client |
+| `AZURE_FUNCTIONS_BASE_URL`       | URL publique de la Function App      | `integration.js` |
 
-### Exemple de `local.settings.json`
+### Exemple de `local.settings.json` (côté Functions)
 
 ```json
 {
@@ -199,10 +277,7 @@ curl -X POST http://localhost:7071/api/notify-assigned \
 ### Déployer le code
 
 ```bash
-# Login Azure
-az login
-
-# Publier la Function App
+az login                                    # ou : az login --use-device-code
 func azure functionapp publish fn-taskflow-rm2026
 ```
 
@@ -222,82 +297,38 @@ az functionapp config appsettings set \
 
 ## Fonctions Azure exposées
 
-| Fonction          | Méthode | URL                                                                 | Rôle                                            |
-| ----------------- | ------- | ------------------------------------------------------------------- | ----------------------------------------------- |
-| `notify-assigned` | POST    | `https://fn-taskflow-rm2026.azurewebsites.net/api/notify-assigned`  | Email à l'utilisateur assigné à une tâche       |
+| Fonction          | Méthode | URL                                                                 | Rôle                                            | Phase |
+| ----------------- | ------- | ------------------------------------------------------------------- | ----------------------------------------------- | ----- |
+| `notify-assigned` | POST    | `https://fn-taskflow-rm2026.azurewebsites.net/api/notify-assigned`  | Email à l'utilisateur assigné à une tâche       | 4 ✅ |
+| `validate-task`   | POST    | `…/api/validate-task`                                               | Validation + insertion d'une tâche               | 5 ⏳ |
+| `manage-members`  | POST    | `…/api/manage-members`                                              | Add / remove / update role d'un membre projet    | 5 ⏳ |
+| `project-stats`   | GET     | `…/api/project-stats?project_id=…`                                  | Statistiques agrégées d'un projet                | 5 ⏳ |
 
-D'autres fonctions de logique métier seront ajoutées en Phase 5 (cf. [JOURNAL.md](./JOURNAL.md)).
+Les contrats détaillés des fonctions Phase 5 sont figés dans [`docs/PHASE_5_CONTRATS.md`](./docs/PHASE_5_CONTRATS.md) (extraits depuis `taskflow-client/integration.js`).
 
 ---
 
-## Licence
-
-Projet **pédagogique** réalisé dans le cadre d'un TP de Master 2. Aucune utilisation commerciale prévue.
-=======
-Taskflow/
-├── taskflow-client/         # SDK Supabase : auth, CRUD, realtime, uploads
-│   └── sql/                 # Schéma, RLS, seed
-├── taskflow-functions/      # Azure Functions (logique métier + notifications)
-└── docs/screenshots/        # Captures pour validation des phases
-```
-
-## Binôme
-
-| Rôle                      | Responsable |
-| ------------------------- | ----------- |
-| Supabase & client SDK     | Mahylan     |
-| Azure Functions & Resend  | binôme      |
-
-## Démarrage rapide (client Supabase)
-
-```bash
-cp .env.example .env               # renseigner les clés (à la racine ET dans taskflow-client/)
-cd taskflow-client
-npm install
-
-# 1. Créer les users alice & bob via l'admin API (idempotent)
-node setup-users.js
-
-# 2. Exécuter les SQL dans l'éditeur Supabase, dans l'ordre :
-#    sql/001_schema.sql    — 6 tables + trigger updated_at
-#    sql/002_rls.sql       — policies RLS sans récursion
-#    sql/003_seed.sql      — profiles, projet "Refonte API", tâches
-#    sql/004_realtime.sql  — ajoute tasks/comments/notifications à la
-#                            publication supabase_realtime + REPLICA IDENTITY FULL
-# (ou le fichier consolidé sql/000_all.sql qui concatène 1→3)
-
-# 3. Compléter project_members si le seed a été exécuté hors-tx
-node seed-members.js
-
-# 4. Tests
-node test-rls.js                          # phase 2
-export PROJECT_ID=<id-du-projet>
-node alice-watch.js $PROJECT_ID           # terminal 1 (phase 3)
-node bob-actions.js  $PROJECT_ID          # terminal 2
-node integration.js                       # phase 6 — pipeline complet (avec Azure)
-```
-
-### Scripts utilitaires
-
-- `setup-users.js` — crée alice/bob dans auth.users (idempotent)
-- `seed-members.js` — ajoute alice/bob à `project_members` + tâches assignées (idempotent)
-- `inspect-db.js` — liste les tables et leur nombre de lignes
-- `debug-rls.js` — inspecte ce qu'Alice voit réellement (utile pour débugger les policies)
-
 ## Phases du TP
 
-1. Setup & modélisation de la base
-2. Authentification & Row Level Security
-3. CRUD, uploads de fichiers & temps réel
-4. Notifications email via Azure Functions
-5. Logique métier serverless (3 endpoints)
-6. Intégration finale end-to-end
+1. **Setup & modélisation de la base** (Mahylan) — schéma SQL, 6 tables, triggers
+2. **Authentification & Row Level Security** (Mahylan) — Supabase Auth + RLS sans récursion
+3. **CRUD, uploads de fichiers & temps réel** (Mahylan) — SDK client + Realtime + Uploadthing
+4. **Notifications email via Azure Functions** (Romain) ✅ — `notify-assigned` + webhook Supabase
+5. **Logique métier serverless** (Romain) — 3 endpoints : `validate-task`, `manage-members`, `project-stats`
+6. **Intégration finale end-to-end** (à deux) — script `integration.js`
+
+Détails et avancement dans [`JOURNAL.md`](./JOURNAL.md).
+
+---
 
 ## Sécurité
 
-- Toutes les clés sont stockées dans `.env` (jamais commité).
+- Toutes les clés sont stockées dans `.env` / `local.settings.json` (jamais commités).
 - La `service_role key` ne doit **jamais** apparaître côté navigateur — uniquement dans les Azure Functions.
-- RLS activé sur toutes les tables : sans policy, un utilisateur anonyme voit 0 ligne.
+- RLS activée sur toutes les tables : sans policy, un utilisateur anonyme voit 0 ligne.
+- L'endpoint `notify-assigned` est actuellement en `authLevel: 'anonymous'`. À sécuriser via un secret partagé (header custom validé côté Function) avant la Phase 6.
+
+---
 
 ## Nettoyage
 
@@ -308,4 +339,9 @@ az group delete --name rg-taskflow --yes --no-wait
 ```
 
 Supabase se met en pause automatiquement après 7 jours d'inactivité.
->>>>>>> ec2fb0f88cf8a4ec3c4034ac0fd0bae37605a2bd
+
+---
+
+## Licence
+
+Projet **pédagogique** réalisé dans le cadre d'un TP de Master 2. Aucune utilisation commerciale prévue.
