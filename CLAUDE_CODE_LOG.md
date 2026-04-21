@@ -541,3 +541,181 @@ Rapport attendu : toutes les étapes du script doivent passer sans `throw`. Nota
 ### Rapport final
 
 Phase 5 entièrement validée et capturée en production : 4 fonctions Azure opérationnelles, 5 scénarios de test joués (incluant 1 test négatif de sécurité), 6 captures déposées dans `docs/screenshots/`. Documentation synchronisée sur les 3 fichiers de référence avec les vraies données de prod (UUIDs, valeurs de stats, résultats exacts). Astuce de masquage du JWT documentée pour la reproductibilité. Le repo est prêt pour la Phase 6 — Mahylan peut lancer `node taskflow-client/integration.js` contre l'URL de prod sans modification supplémentaire côté serveur.
+
+---
+
+## 2026-04-21 — Session 8 : Audit final post-pull (état pré-rendu prof)
+
+### Demande reçue
+
+Audit complet en lecture seule de l'état du repo après pull du dernier travail de Mahylan, qui affirme que la Phase 6 est terminée. Vérifier : statut de chaque phase, présence et cohérence des captures, état du test E2E `integration.js`, intégrité des docs (`README`, `CHANGELOG`, `JOURNAL`, `CLAUDE_CODE_LOG`), absence de secrets/conflits, et produire une checklist go/no-go pour le rendu prof.
+
+### État de chaque phase (lecture du `JOURNAL.md`)
+
+| # | Phase | Statut JOURNAL | Date | Responsable | Captures référencées | Captures présentes | Synthèse |
+|---|-------|----------------|------|-------------|----------------------|--------------------|----------|
+| 1 | Setup & Modélisation BDD | ✅ Terminée | 2026-04-21 | Mahylan | 1 | 1 ✅ | 6 tables + RLS-compatible, schéma idempotent, lookup par email pour le seed |
+| 2 | Auth & RLS | ✅ Terminée | 2026-04-21 | Mahylan | 1 | 1 ✅ | Email/password, 2 clients (anon + admin), policies anti-récursion, `test-rls.js` |
+| 3 | CRUD, Uploads & Realtime | ✅ Terminée | 2026-04-21 | Mahylan | 2 | 2 ✅ | SDK complet (tasks, comments, presence), Uploadthing, scripts alice/bob |
+| 4 | Notifications email | ✅ Terminée | 2026-04-21 | Romain  | 4 | **3 sur 4 + 3 mismatches de chemin** ⚠️ | `notify-assigned` déployé, webhook Supabase, test E2E mail validé |
+| 5 | Logique métier serverless | ✅ Terminée | 2026-04-21 | Romain  | 6 | 6 ✅ | `validate-task` + `manage-members` + `project-stats` testés en prod |
+| 6 | Intégration finale | **⏳ Pas commencée** | *à compléter* | À deux | 0 | — | 🔴 **Statut JOURNAL = pas commencée** alors que Mahylan affirme que c'est terminé |
+| Bonus | Monitoring & tests de charge | ⏳ Pas commencée | *à compléter* | *à compléter* | 0 | — | Optionnel selon le PDF |
+
+### Vérification de la Phase 6
+
+🔴 **Discordance majeure entre l'affirmation de Mahylan et l'état du repo.**
+
+Faits constatés :
+
+1. **`JOURNAL.md` Phase 6** : statut `⏳ Pas commencée`, toutes les sous-sections marquées `*à compléter*` (lignes 584-612).
+2. **`CLAUDE_CODE_LOG.md`** : 7 sessions au total (la dernière étant Session 7 de clôture Phase 5). Aucune Session 8/9 de clôture Phase 6.
+3. **`taskflow-client/integration.js`** : timestamp `Apr 21 14:42` — fichier **non modifié depuis le pull initial du 14:42**. Aucune trace d'exécution.
+4. **`taskflow-client/`** : aucun fichier de log, output, ou trace de test (`*.log`, `output*.txt`, `integration-result.*` — rien).
+5. **`git log --oneline`** : dernier commit = `feat(phase-5): clôture Phase 5 — 3 fonctions Azure testées en prod`. Aucun commit "Phase 6" ou "integration".
+6. **`CHANGELOG.md`** : pas de section `[0.6.0]`. La dernière version listée est `[0.5.0]`.
+7. Vérifications croisées recommandées en Session 7 (logs App Insights, compteur Resend, table `notifications`) → **aucune trace** d'exécution ou de consignation.
+
+**Conclusion :** soit Mahylan a lancé `integration.js` sans rien commiter ni documenter (et dans ce cas il faut absolument capturer la sortie + remplir la Phase 6 du JOURNAL avant le rendu), soit la Phase 6 n'a effectivement pas été jouée. À clarifier d'urgence avec lui.
+
+### Inventaire complet du repo
+
+**Racine `taskflow/` :**
+- `.env.example` (template, sans secret)
+- `.funcignore` (exclusions au déploiement Azure)
+- `.gitignore` (1733 octets, propre)
+- `.git/`, `.vscode/`
+- `CHANGELOG.md` (5263 octets, à jour jusqu'à 0.5.0)
+- `CLAUDE_CODE_LOG.md` (44571 octets, 7 sessions)
+- `JOURNAL.md` (39345 octets, 6 phases + Bonus)
+- `README.md` (14990 octets, post-fusion Session 5)
+- `host.json`, `local.settings.json` (ignoré par Git ✅), `package.json`, `package-lock.json`
+- `node_modules/`, `src/`, `taskflow-client/`, `docs/`
+
+**`src/functions/` (4 Azure Functions) :**
+- `notify-assigned.js` (3420 octets — Phase 4)
+- `validate-task.js` (4171 octets — Phase 5)
+- `manage-members.js` (6484 octets — Phase 5)
+- `project-stats.js` (2328 octets — Phase 5)
+
+**`taskflow-client/` (Mahylan) :**
+- Modules SDK : `client.js`, `auth.js`, `tasks.js`, `realtime.js`, `upload.js`
+- Scripts : `setup-users.js`, `seed-members.js`, `inspect-db.js`, `debug-rls.js`, `test-rls.js`, `alice-watch.js`, `bob-actions.js`
+- `integration.js` (5483 octets — script Phase 6, **non modifié depuis 14:42**)
+- `package.json`, `package-lock.json`, `.env.example`
+- Sous-dossier `sql/` : `000_all.sql`, `001_schema.sql`, `002_rls.sql`, `003_seed.sql`, `004_realtime.sql`
+
+**`docs/` :**
+- `.gitkeep`
+- `PHASE_5_CONTRATS.md` (8933 octets — créé Session 5)
+- `screenshots/`
+
+**`docs/screenshots/` (13 fichiers PNG + .gitkeep) :**
+
+```
+phase-1-schema-visualizer.png            73 KB
+phase-2-rls-policies.png                 61 KB
+phase-3-all-tables-query.png             56 KB
+phase-3-tasks-after-bob-actions.png     135 KB
+phase-4-email-resend.png                 41 KB
+phase-4-notification-in-db.png           40 KB
+phase-4-webhook-supabase.png             61 KB
+phase-5-fonctions-portail-azure.png      43 KB
+phase-5-manage-members-alice-403.png      5 KB
+phase-5-manage-members-mahylan-200.png   13 KB
+phase-5-project-stats-result.png          8 KB
+phase-5-romain-added-to-project.png      29 KB
+phase-5-validate-task-success.png        23 KB
+```
+
+### Cohérence des références captures
+
+⚠️ **Mismatches détectés sur la Phase 4** (les références dans le JOURNAL ne correspondent pas aux fichiers réels) :
+
+| Référencé dans JOURNAL.md (lignes 422-425) | Présent dans `docs/screenshots/` | Statut |
+|--------------------------------------------|----------------------------------|--------|
+| `email_resend.png`           | `phase-4-email-resend.png`           | ⚠️ Renommer la référence (ou le fichier) |
+| `notification_table.png`     | `phase-4-notification-in-db.png`     | ⚠️ Référence pointe vers un nom inexistant |
+| `webhook_supabase.png`       | `phase-4-webhook-supabase.png`       | ⚠️ Renommer la référence |
+| `function_app_azure.png`     | **MANQUANT**                          | 🔴 Capture jamais déposée |
+
+Phases 1, 2, 3, 5 : toutes les captures référencées sont présentes ✅. Aucune capture orpheline (présente sans être référencée) — sauf si on considère les 3 fichiers `phase-4-*` comme orphelins par rapport aux noms incorrects référencés.
+
+### Vérification des sessions du `CLAUDE_CODE_LOG.md`
+
+**7 sessions au total** (toutes datées 2026-04-21) :
+
+1. Audit & mise en place de la structure documentaire
+2. Mise en place du logging + corrections de robustesse `notify-assigned`
+3. Clôture de la Phase 4
+4. Audit du travail du binôme (Phases 1, 2, 3)
+5. Résolution des bloquants pré-Phase 5 (merge README, CHANGELOG, contrats Phase 5)
+6. Implémentation Phase 5 — 3 fonctions Azure
+7. Clôture de la Phase 5
+
+Résumé des 3 dernières (Sessions 5, 6, 7) :
+
+- **Session 5** : Conflit de merge `README.md` résolu, entrées `Fixed` du `CHANGELOG.md` restaurées, contrats des 3 endpoints Phase 5 figés dans `docs/PHASE_5_CONTRATS.md`.
+- **Session 6** : 3 fonctions `validate-task.js` (144 l), `manage-members.js` (165 l), `project-stats.js` (69 l) écrites en Azure Functions v4 + Node 20 + `fetch` natif. Pattern de robustesse homogène.
+- **Session 7** : Phase 5 marquée ✅ Terminée avec 5 tests joués en prod (dont 1 test négatif de sécurité 403 Alice→`add`) + 6 captures déposées + technique de masquage du JWT documentée.
+
+**🔴 Aucune Session 8 de clôture de la Phase 6 n'existe.**
+
+### Checklist de rendu prof
+
+| # | Item | Statut | Commentaire |
+|---|------|--------|-------------|
+| 1 | 6 phases documentées dans `JOURNAL.md` | ⚠️ | 5 phases sur 6 documentées (Phase 6 vide) |
+| 2 | Toutes les captures référencées existent | ⚠️ | 3 mismatches de chemin Phase 4 + 1 capture manquante (`function_app_azure.png`) |
+| 3 | `CHANGELOG.md` à jour | ⚠️ | Versions 0.1.0 → 0.5.0 OK ; pas de section 0.6.0 |
+| 4 | `README.md` cohérent et à jour | ✅ | Fusionné en Session 5, mentionne les 4 fonctions et `taskflow-client/` |
+| 5 | Pas de secret leaké | ✅ | `local.settings.json` bien dans `.gitignore` ligne 22, présent uniquement en local |
+| 6 | Pas de conflit de merge non résolu | ✅ | Aucune occurrence de `<<<<<<<` ou `>>>>>>>` dans les fichiers du repo (les `=======` détectés sont des séparateurs visuels dans `.gitignore` et `.env.example`) |
+| 7 | Les 4 Azure Functions déployées et fonctionnelles | ✅ | Captures `phase-5-fonctions-portail-azure.png` + 5 tests prod validés en Phase 5 |
+| 8 | Test E2E `integration.js` joué avec succès | 🔴 | Aucune trace d'exécution. `integration.js` non modifié, pas de log, pas de commit, JOURNAL Phase 6 vide |
+| 9 | Bonus (App Insights, k6) | 🟢 | Optionnel selon PDF — non fait, pas bloquant |
+
+### Problèmes et reliquats
+
+**Bloquants pour le rendu :**
+
+1. 🔴 **Phase 6 entièrement vide dans `JOURNAL.md`** alors que c'est une phase obligatoire du TP. 6 sous-sections marquées `*à compléter*` (lignes 587, 592, 596, 600, 604, 608, 612).
+2. 🔴 **Capture Phase 4 `function_app_azure.png` manquante** dans `docs/screenshots/`.
+
+**Incohérences à corriger :**
+
+3. ⚠️ **3 noms de captures Phase 4 incorrects** dans le tableau `JOURNAL.md` lignes 422-425 :
+   - `email_resend.png` → devrait être `phase-4-email-resend.png`
+   - `notification_table.png` → devrait être `phase-4-notification-in-db.png`
+   - `webhook_supabase.png` → devrait être `phase-4-webhook-supabase.png`
+
+**TODO restants (sections "à compléter") :**
+
+- Phase 6 : 6 sous-sections (Choix techniques, URLs, Ce qui a marché, Ce qui a bloqué, Commandes, Captures).
+- Bonus : 6 sous-sections + Date + Membre.
+
+### Recommandations finales
+
+**🔴 Critique avant le rendu :**
+
+1. **Clarifier avec Mahylan** : la Phase 6 a-t-elle été réellement exécutée ? Si oui, capturer maintenant : (a) la sortie console complète de `node integration.js` ; (b) une capture App Insights pendant le run ; (c) une capture du compteur Resend (+3 mails) ; (d) une capture de la table `notifications` Supabase (+3 lignes pour Bob avec `type=task_assigned`). Si non : la lancer maintenant.
+2. **Remplir la Phase 6 du `JOURNAL.md`** avec : choix d'archi (`integration.js` côté client, JWT Bearer, vérifications croisées), URL de la Function App, sortie du script, blocages éventuels, commandes (`AZURE_FUNCTIONS_BASE_URL=… node integration.js`), captures (3-4 fichiers `phase-6-*.png`).
+3. **Ajouter une section `[0.6.0]` dans `CHANGELOG.md`** marquant la phase d'intégration validée.
+4. **Logger une Session 8 dans `CLAUDE_CODE_LOG.md`** (clôture Phase 6).
+
+**🟡 Nice to have :**
+
+5. **Corriger les 3 chemins de captures Phase 4** dans le `JOURNAL.md` (substituer les 4 lignes du tableau pour pointer sur les vrais noms `phase-4-*.png`) — ou décider de produire une vraie `function_app_azure.png` (manquante) et renommer les 3 autres pour matcher.
+6. **Décider du sort du Bonus** : soit le faire (App Insights vu en prod, ou un mini-test de charge `k6`), soit retirer la section Bonus du `JOURNAL.md` pour ne pas exposer une section vide au prof.
+7. Petit tour final dans `JOURNAL.md` pour vérifier qu'il n'y a aucun `*à compléter*` orphelin dans les phases marquées `✅ Terminée`.
+
+**🟢 À ignorer (déjà OK) :**
+
+- Sécurité du repo (pas de secret leaké, `.gitignore` correct).
+- Conflits de merge (aucun marqueur résiduel).
+- Cohérence stack/code (4 fonctions présentes et déployées, SDK complet, RLS active, contrats respectés).
+- `README.md` (déjà très complet et fusionné proprement).
+
+### Rapport final
+
+**État global : ⚠️ NO-GO pour le rendu prof en l'état.** Le repo est techniquement excellent (5 phases sur 6 ✅, 4 Azure Functions opérationnelles, 13 captures déposées, doc abondante et synchronisée), mais **la Phase 6 affichée par Mahylan comme "terminée" n'a aucune trace dans le repo** (`integration.js` non modifié, pas de capture `phase-6-*`, JOURNAL Phase 6 vide, pas de commit Phase 6, pas de Session 8 dans le log). **3 mismatches de chemin + 1 capture manquante** sur la Phase 4 sont à corriger en parallèle. Une fois ces 4 actions critiques faites (clarifier avec Mahylan, remplir Phase 6, corriger Phase 4 captures, ajouter `[0.6.0]` au CHANGELOG), le projet sera prêt pour le rendu.
