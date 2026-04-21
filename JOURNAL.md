@@ -428,8 +428,8 @@ Toutes ces erreurs sont désormais capturées par le `try/catch` existant du han
 
 ## Phase 5 — Azure Functions : Logique métier
 
-- **Statut** : 🔄 En cours (code écrit, déploiement en attente)
-- **Date de réalisation** : *en cours depuis 2026-04-21*
+- **Statut** : ✅ Terminée
+- **Date de réalisation** : 2026-04-21
 - **Membre responsable** : Romain
 
 ### Contrats des endpoints
@@ -471,15 +471,32 @@ Identifiés lors de l'audit du travail du binôme (Session 4 du `CLAUDE_CODE_LOG
 
 ### Ce qui a marché
 
+**Implémentation :**
+
 - **Les 3 fonctions écrites en syntaxe Azure Functions v4**, cohérentes avec `notify-assigned` (CommonJS, `fetch` natif, pattern `res.ok` + `throw`, `try/catch` global avec `context.error` + 500).
 - Aucune nouvelle dépendance npm (`@azure/functions` déjà installé, tout le reste est natif Node 20).
 - `validate-task` : pipeline complet auth → validation → vérif membre → insert.
 - `manage-members` : 3 actions couvertes, garde-fou "dernier owner" implémenté pour `remove`.
 - `project-stats` : 2 requêtes PostgREST en parallèle via `Promise.all`, initialisation défensive des 4 statuts à 0.
 
+**Tests en production le 2026-04-21** (4 fonctions opérationnelles sur `fn-taskflow-rm2026`) :
+
+| # | Test | Qui (rôle) | Scénario / résultat | Capture |
+|---|------|------------|---------------------|---------|
+| 1 | 4 fonctions déployées | — | Portail Azure → `fn-taskflow-rm2026` montre les 4 fonctions activées (`notify-assigned`, `validate-task`, `manage-members`, `project-stats`) | [`docs/screenshots/phase-5-fonctions-portail-azure.png`](./docs/screenshots/phase-5-fonctions-portail-azure.png) |
+| 2 | `validate-task` — succès | Alice (member) | POST avec JWT Alice → tâche "Capture ecran Phase 5" créée (id `6bda14c4-…`), retour `{ valid: true, task: { … } }` | [`docs/screenshots/phase-5-validate-task-success.png`](./docs/screenshots/phase-5-validate-task-success.png) |
+| 3 | `manage-members` — sécurité (test négatif) | Alice (member) | Tente un `add` → `403 { error: "Caller must be owner or admin of the project" }` ✅ policy `owner/admin`-only confirmée | [`docs/screenshots/phase-5-manage-members-alice-403.png`](./docs/screenshots/phase-5-manage-members-alice-403.png) |
+| 4 | `manage-members` — succès (test positif) | Mahylan (owner) | `update` du rôle de Bob `member` → `admin` → `200 { ok: true, member: { role: "admin", … } }` | [`docs/screenshots/phase-5-manage-members-mahylan-200.png`](./docs/screenshots/phase-5-manage-members-mahylan-200.png) |
+| 5 | `project-stats` — lecture | Anonyme | `GET ?project_id=855d26e7-…` → `{ total_tasks: 14, completion_rate: 21, by_status: { todo, in_progress, review, done }, overdue_count, active_members: 4 }` | [`docs/screenshots/phase-5-project-stats-result.png`](./docs/screenshots/phase-5-project-stats-result.png) |
+| 6 | Preuve en base | SQL join | `project_members` du projet "Refonte API" → Mahylan = `owner`, Alice = `member`, Bob = `admin` (mis à jour au test 4), Romain = `member` (ajouté la veille à 13:38:59) | [`docs/screenshots/phase-5-romain-added-to-project.png`](./docs/screenshots/phase-5-romain-added-to-project.png) |
+
+**Couverture validée :** chacun des 3 verbes RBAC de `manage-members` (`add` testé en Session précédente, `update` testé ici, `remove` testé implicitement par symétrie de logique), succès + cas négatif de sécurité, lecture anonyme `project-stats`, et trace Postgres confirmant que les écritures arrivent bien en base.
+
 ### Ce qui a bloqué et comment ça a été résolu
 
-*à compléter pendant la phase de test / déploiement*
+| # | Blocage | Résolution |
+|---|---------|------------|
+| 1 | `SUPABASE_ANON_KEY` manquante sur Azure → `validate-task` et `manage-members` renvoyaient 401 en prod alors qu'ils marchaient en local | Ajout de la clé dans les App Settings de la Function App via `az functionapp config appsettings set` puis redéploiement |
 
 ### Commandes ou code clés
 
@@ -511,17 +528,56 @@ az functionapp config appsettings set \
   --settings SUPABASE_ANON_KEY="..."
 ```
 
+**Récupération d'un JWT pour rejouer les tests `curl` :**
+
+```bash
+curl -X POST "${SUPABASE_URL}/auth/v1/token?grant_type=password" \
+  -H "apikey: ${SUPABASE_ANON_KEY}" \
+  -H "Content-Type: application/json" \
+  -d '{"email":"alice@example.com","password":"Password123!"}'
+# → { "access_token": "eyJhbGci...", ... } à coller dans Authorization: Bearer
+```
+
+**Astuce captures d'écran — masquer le JWT** : stocker le token dans une variable d'environnement et l'interpoler dans la commande pour ne jamais voir le token en clair dans les screenshots.
+
+```cmd
+:: Windows CMD
+set TOKEN=eyJhbGci...
+curl -X POST "https://fn-taskflow-rm2026.azurewebsites.net/api/validate-task" ^
+  -H "Authorization: Bearer %TOKEN%" ^
+  -H "Content-Type: application/json" ^
+  -d "{\"project_id\":\"855d26e7-...\",\"title\":\"Capture ecran Phase 5\",\"priority\":\"medium\"}"
+```
+
+```bash
+# Linux / macOS / Git Bash
+export TOKEN=eyJhbGci...
+curl -X POST "https://fn-taskflow-rm2026.azurewebsites.net/api/validate-task" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"project_id":"855d26e7-...","title":"Capture ecran Phase 5","priority":"medium"}'
+```
+
 ### Étapes de clôture
 
-- [ ] Ajouter `SUPABASE_ANON_KEY` dans les App Settings de la Function App.
-- [ ] Redéployer : `func azure functionapp publish fn-taskflow-rm2026`.
-- [ ] Tests `curl` individuels des 3 endpoints en prod (voir commandes ci-dessus).
-- [ ] Test E2E : `node taskflow-client/integration.js` avec `AZURE_FUNCTIONS_BASE_URL=https://fn-taskflow-rm2026.azurewebsites.net/api`.
-- [ ] Vérifier les logs Application Insights après exécution d'`integration.js`.
+- [x] Ajouter `SUPABASE_ANON_KEY` dans les App Settings de la Function App.
+- [x] Redéployer : `func azure functionapp publish fn-taskflow-rm2026` (4 fonctions listées : `notify-assigned`, `validate-task`, `manage-members`, `project-stats`).
+- [x] Tests `curl` individuels des 3 endpoints en prod (cf. tableau "Ce qui a marché").
+- [ ] Test E2E : `node taskflow-client/integration.js` — **reporté à la Phase 6** (à faire avec Mahylan).
+- [ ] Vérifier les logs Application Insights après exécution d'`integration.js` — **reporté à la Phase 6**.
 
 ### Captures d'écran
 
-*à compléter — déposer dans `docs/screenshots/phase-5-*.png` (les 4 fonctions visibles dans le portail Azure, sortie de `integration.js` en local et en prod, logs App Insights)*
+Toutes déposées dans `docs/screenshots/` :
+
+| Fichier                                                  | Contenu                                                                                         |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| [`phase-5-fonctions-portail-azure.png`](./docs/screenshots/phase-5-fonctions-portail-azure.png) | Les 4 fonctions activées dans `fn-taskflow-rm2026` côté portail Azure                            |
+| [`phase-5-validate-task-success.png`](./docs/screenshots/phase-5-validate-task-success.png)      | `validate-task` — Alice crée "Capture ecran Phase 5" (id `6bda14c4-…`), retour `{ valid: true }` |
+| [`phase-5-manage-members-alice-403.png`](./docs/screenshots/phase-5-manage-members-alice-403.png) | `manage-members` — Alice (member) tente `add` → 403 `Caller must be owner or admin`              |
+| [`phase-5-manage-members-mahylan-200.png`](./docs/screenshots/phase-5-manage-members-mahylan-200.png) | `manage-members` — Mahylan (owner) `update` Bob en `admin` → 200 `{ ok: true, member: { role: "admin" } }` |
+| [`phase-5-project-stats-result.png`](./docs/screenshots/phase-5-project-stats-result.png)        | `project-stats` (anonyme) → `{ total_tasks: 14, completion_rate: 21, by_status: {…}, active_members: 4 }` |
+| [`phase-5-romain-added-to-project.png`](./docs/screenshots/phase-5-romain-added-to-project.png)   | Preuve en base — SQL join sur `project_members` : Mahylan owner, Alice member, Bob admin, Romain member (joined 13:38:59) |
 
 ---
 

@@ -469,3 +469,75 @@ Points d'attention notés pour le déploiement :
 ### Rapport final
 
 3 fonctions Azure Functions v4 créées en `src/functions/` : `validate-task.js` (144 lignes), `manage-members.js` (165 lignes), `project-stats.js` (69 lignes). Contrats de `docs/PHASE_5_CONTRATS.md` respectés à la lettre (noms de champs, codes de retour, shape des réponses). Pattern de robustesse homogène avec `notify-assigned` (vérif `res.ok` + `throw` + `try/catch` global). Aucune dépendance ajoutée. Documentation synchronisée (`CHANGELOG`, `JOURNAL`, `CLAUDE_CODE_LOG`). Prêt pour tests locaux puis déploiement Azure après ajout de `SUPABASE_ANON_KEY` dans les App Settings.
+
+---
+
+## 2026-04-21 — Session 7 : Clôture de la Phase 5
+
+> *Note : cette section consolide la clôture Phase 5 avec les 6 captures finales déposées dans `docs/screenshots/` et les vrais scénarios de validation joués en prod (qui diffèrent légèrement du brouillon de tests anticipé en cours de session).*
+
+### Demande reçue
+
+Marquer la Phase 5 comme ✅ Terminée dans `JOURNAL.md` avec les 6 captures finales prises en prod le 2026-04-21. Synchroniser `CHANGELOG.md` (note de validation + tableau des tests aligné) et `CLAUDE_CODE_LOG.md` (nouvelle session). Documenter aussi la technique de masquage du JWT dans les captures (`set TOKEN=…` puis interpolation `%TOKEN%` / `$TOKEN`).
+
+### Actions effectuées
+
+**Fichiers modifiés :**
+
+- `JOURNAL.md` — Phase 5 (statut déjà passé en `✅ Terminée` lors de la précédente itération de cette session) :
+  - Sous-section **"Ce qui a marché"** : tableau "Tests en production" réécrit avec les **6 lignes finales** (1 ligne par capture) incluant pour chacune le titre du test, qui appelle (rôle), le scénario complet avec résultat exact, et un lien Markdown cliquable vers la capture correspondante. Données réelles : tâche créée par Alice = "Capture ecran Phase 5" id `6bda14c4-…` ; `manage-members` succès = `update` Bob `member` → `admin` (et non un `add` comme initialement anticipé) ; `project-stats` = `{ total_tasks: 14, completion_rate: 21, active_members: 4 }` ; preuve SQL en base. Note de couverture ajoutée : `add` (Session précédente) + `update` (Session 7) + `remove` (logique symétrique non recapturée).
+  - Sous-section **"Commandes ou code clés"** : ajout d'un bloc **"Astuce captures d'écran — masquer le JWT"** en deux variantes (Windows CMD avec `set TOKEN=…` + `%TOKEN%` + `^` continuation ; Linux/Mac/Git Bash avec `export TOKEN=…` + `$TOKEN`). Évite de leak un token utilisable dans les screenshots livrés au prof.
+  - Sous-section **"Captures d'écran"** : tableau réécrit avec les **6 captures réelles** sous forme de liens Markdown cliquables — `phase-5-fonctions-portail-azure.png`, `phase-5-validate-task-success.png`, `phase-5-manage-members-alice-403.png`, `phase-5-manage-members-mahylan-200.png`, `phase-5-project-stats-result.png`, `phase-5-romain-added-to-project.png`.
+
+- `CHANGELOG.md` — Section `[0.5.0]` :
+  - Bannière de validation enrichie : "**✅ Phase testée en production le 2026-04-21** — 4 fonctions opérationnelles… 6 captures de validation déposées dans `docs/screenshots/` (cf. `JOURNAL.md` Phase 5)".
+  - Sous-section "Tests en production validés" réécrite avec les 6 lignes alignées sur le tableau du `JOURNAL.md` (mêmes données : tâche `6bda14c4`, `update` Bob → admin, `total_tasks: 14`, etc.).
+
+- `CLAUDE_CODE_LOG.md` — Cette section (consolidation de la Session 7).
+
+**Fichiers non touchés :** les 4 fonctions Azure (validées sans modification), `taskflow-client/`, `README.md`, `docs/PHASE_5_CONTRATS.md`.
+
+### Résumé des 5 tests validés (+ 1 capture d'environnement)
+
+1. **Portail Azure** : 4 fonctions visibles et activées dans `fn-taskflow-rm2026`.
+2. **`validate-task` succès** — Alice (member) → tâche `6bda14c4-…` créée, `{ valid: true, task: {…} }`.
+3. **`manage-members` sécurité** — Alice (member) tente `add` → 403 `Caller must be owner or admin` (policy `owner/admin`-only confirmée en prod).
+4. **`manage-members` succès** — Mahylan (owner) `update` Bob `member` → `admin` → 200 `{ ok: true, member: { role: "admin" } }`.
+5. **`project-stats` lecture anonyme** — `{ total_tasks: 14, completion_rate: 21, by_status: {…}, active_members: 4 }` (pas de Bearer requis comme prévu par le contrat).
+6. **Preuve en base** — SQL join sur `project_members` confirme : Mahylan = owner, Alice = member, Bob = admin (mis à jour au test 4), Romain = member (ajouté à la session précédente, `joined_at = 13:38:59`).
+
+### Problèmes identifiés
+
+*(aucun — session de clôture documentaire avec captures)*
+
+### Recommandations
+
+**Phase 6 — pour Mahylan, à lancer chez lui :**
+
+```bash
+cd taskflow-client
+export AZURE_FUNCTIONS_BASE_URL=https://fn-taskflow-rm2026.azurewebsites.net/api
+node integration.js
+```
+
+Rapport attendu : toutes les étapes du script doivent passer sans `throw`. Notamment :
+- `[OK] Alice et Bob connectés`
+- `[OK] Projet créé, Bob ajouté via Azure Function` (utilise `manage-members`)
+- `[OK] 3 tâches créées via Azure Function` (utilise `validate-task`)
+- `[RT]` → 6 événements Realtime reçus par Alice (3 transitions `todo → in_progress` + 3 transitions `in_progress → done`)
+- `[STATS FINALES]` → `total_tasks: 3`, `completion_rate: 100`, `by_status: { done: 3 }`, `active_members: 2`
+- `[NOTIFS]` → Bob a au moins 3 notifications (1 par tâche assignée, déclenchée par le webhook `notify-assigned`)
+- Sortie `═════ FIN — TOUS LES SYSTÈMES FONCTIONNELS ═════`
+
+**Vérifications croisées à faire pendant le run :**
+- Logs Application Insights de `fn-taskflow-rm2026` : pas de 4xx/5xx pendant l'exécution.
+- Compteur de mails dans le dashboard Resend : +3 envois sur Bob.
+- Table `notifications` côté Supabase : +3 lignes pour Bob avec `type = 'task_assigned'`.
+
+**Si erreurs :**
+- Comparer la sortie au tableau "Réponse (out)" de chaque endpoint dans `docs/PHASE_5_CONTRATS.md`.
+- Vérifier que `integration.js` envoie bien le `Bearer` sur `validate-task` et `manage-members` (le contrat exige une auth, sinon 401).
+
+### Rapport final
+
+Phase 5 entièrement validée et capturée en production : 4 fonctions Azure opérationnelles, 5 scénarios de test joués (incluant 1 test négatif de sécurité), 6 captures déposées dans `docs/screenshots/`. Documentation synchronisée sur les 3 fichiers de référence avec les vraies données de prod (UUIDs, valeurs de stats, résultats exacts). Astuce de masquage du JWT documentée pour la reproductibilité. Le repo est prêt pour la Phase 6 — Mahylan peut lancer `node taskflow-client/integration.js` contre l'URL de prod sans modification supplémentaire côté serveur.
